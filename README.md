@@ -142,6 +142,8 @@ open dist/SVPN.app
 
 依赖：Xcode Command Line Tools、Rust 工具链，不需要 Homebrew。脚本会编译本机架构的 `svpnctl` 与 `SVPN.app`，并修正 `arm64 → aarch64-apple-darwin` 的 Rust target 映射。
 
+GitHub Actions（`.github/workflows/build-macos.yml`）：push 到 `main`、打 `v*` tag、PR 或手动触发时，在 `macos-latest` 上执行 `cargo test --all-targets --locked`、`./scripts/build-macos-app.sh`，把 `SVPN.app` 打成 `SVPN-macOS-<arch>.zip` 并上传为 `SVPN-macOS-<sha>` artifact（保留 14 天）。
+
 图标由 `scripts/make-app-icon.sh` 生成并随构建拷入 `Contents/Resources/AppIcon.icns`（`Info.plist` 的 `CFBundleIconFile=AppIcon`）；如需重画，改 `scripts/make-app-icon.swift` 后重跑脚本。
 
 App 功能：网关/指纹/用户名/路由/MTU 保存在 UserDefaults，密码默认只在进程内存（SecureField）中；勾选「保存密码到钥匙串」后存入 macOS 登录钥匙串（`service=dev.yg.svpn`、`account=vpn-password`），下次启动自动填回，取消勾选即删除；可以探测证书并一键填入指纹、查询网关能力、从「诊断」菜单运行登录测试/隧道内 ICMP 测试/`doctor`；主窗口有「运行日志」，连接时日志实时刷新。主窗口为窄版单列布局（默认宽 300、高 652；最小宽 280，可缩放）。
