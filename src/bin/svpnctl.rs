@@ -2,6 +2,7 @@
 
 use base64::Engine;
 use std::io::Read;
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Duration;
 use svpn_core::auth::{self, ClientMeta};
@@ -20,6 +21,7 @@ USAGE:
   svpnctl discover https://HOST:PORT --servercert PIN
   svpnctl login    https://HOST:PORT --servercert PIN --username USER --password-stdin
   svpnctl tunnel-test https://HOST:PORT --servercert PIN --username USER --password-stdin [--seconds 3]
+  svpnctl icmp-test https://HOST:PORT --servercert PIN --username USER --password-stdin [--target IP] [--count 3] [--seconds 1]
   svpnctl connect  https://HOST:PORT --servercert PIN --username USER --password-stdin [--route CIDR]... [--gateway-routes] [--mtu 1400] [--seconds N]
   svpnctl doctor
 
@@ -33,13 +35,17 @@ OPTIONS:
   --route CIDR       Extra IPv4 route to install (repeatable; default route is rejected)
   --gateway-routes   Also install routes pushed by the gateway in NET_EXTEND
   --mtu N            utun MTU for connect (576..1500, default 1400)
-  --seconds N        Auto-disconnect after N seconds (connect / tunnel-test)
+  --seconds N        Auto-disconnect after N seconds (connect / tunnel-test); per-echo wait for icmp-test
+  --target IP        ICMP target for icmp-test (default: tunnel GATEWAY from NET_EXTEND)
+  --count N          Number of ICMP echo requests for icmp-test (default: 3)
+  --stop-file PATH   Gracefully stop `connect` when PATH exists (used by the macOS GUI)
   -h, --help         Show this help
 
 NOTES:
   * probe performs only a TLS handshake and prints the observed certificate fingerprint.
   * discover/login send no credentials until the pinned certificate is verified.
   * tunnel-test logs in and opens NET_EXTEND, reports parameters and any packets received.
+  * icmp-test sends IPv4/ICMP echo inside NET_EXTEND (no utun, no root) and reports replies.
   * connect uses macOS utun (root/sudo) or, on Windows test builds, Wintun + wintun.dll (elevated).
   * The client never retries a rejected password or verification code automatically.
 ";
@@ -57,6 +63,9 @@ struct Opts {
     gateway_routes: bool,
     mtu: Option<u16>,
     seconds: Option<u64>,
+    target: Option<std::net::Ipv4Addr>,
+    count: Option<u32>,
+    stop_file: Option<PathBuf>,
 }
 
 fn parse_opts(args: &[String]) -> Result<Opts> {
@@ -88,6 +97,23 @@ fn parse_opts(args: &[String]) -> Result<Opts> {
                     v.parse::<u64>()
                         .map_err(|_| svpn_core::Error("invalid --seconds value".into()))?,
                 );
+            }
+            "--target" => {
+                let v = value("--target")?;
+                o.target = Some(
+                    v.parse()
+                        .map_err(|_| svpn_core::Error("invalid --target IPv4 address".into()))?,
+                );
+            }
+            "--count" => {
+                let v = value("--count")?;
+                o.count = Some(
+                    v.parse()
+                        .map_err(|_| svpn_core::Error("invalid --count value".into()))?,
+                );
+            }
+            "--stop-file" => {
+                o.stop_file = Some(PathBuf::from(value("--stop-file")?));
             }
             "--mtu" => {
                 let v = value("--mtu")?;
@@ -213,6 +239,13 @@ fn cmd_login(o: &Opts) -> Result<()> {
     Ok(())
 }
 
+/// Best-effort logout. The gateway may keep this response open (no Content-Length), so use a
+/// short timeout instead of blocking the command for the full request timeout.
+fn logout_short(client: &mut HttpClient, path: &str) {
+    client.set_timeout(Duration::from_secs(2));
+    let _ = client.get(path, svpn_core::CLIENT_UA);
+}
+
 fn cmd_tunnel_test(o: &Opts) -> Result<()> {
     let seconds = o.seconds.unwrap_or(3).max(1);
     let (mut client, info, meta) = login_flow(o)?;
@@ -230,11 +263,73 @@ fn cmd_tunnel_test(o: &Opts) -> Result<()> {
         }
     }
     tunnel.shutdown();
-    let _ = client.get(&info.urls.logout, svpn_core::CLIENT_UA);
+    let elapsed = started.elapsed();
+    logout_short(&mut client, &info.urls.logout);
     println!(
         "observed {count} gateway packet(s), {bytes} bytes in {}s (no packets sent)",
-        started.elapsed().as_secs()
+        elapsed.as_secs()
     );
+    Ok(())
+}
+
+/// Sends ICMP echo requests as tunnel frames (no utun / root required). This validates that the
+/// gateway forwards IPv4 packets over NET_EXTEND and that replies come back to the tunnel.
+fn cmd_icmp_test(o: &Opts) -> Result<()> {
+    let count = o.count.unwrap_or(3).clamp(1, 20) as u16;
+    let wait = Duration::from_secs(o.seconds.unwrap_or(1).max(1));
+    let (mut client, info, meta) = login_flow(o)?;
+    let (mut tunnel, params) = tunnel::open_tunnel(&client, &meta.mac, Duration::from_secs(20))?;
+    println!("net_extend: ok");
+    println!("{}", params.summary());
+    let dst = o.target.or(params.gateway).ok_or_else(|| {
+        svpn_core::Error("no --target given and gateway pushed no GATEWAY".into())
+    })?;
+    let src = params.address;
+    let id = (std::process::id() & 0xffff) as u16;
+    tunnel.set_read_timeout(Some(Duration::from_millis(200)))?;
+    let mut replies = 0u32;
+    let mut rtts: Vec<f64> = Vec::new();
+    for seq in 1..=count {
+        let packet = tunnel::build_icmp_echo_request(src, dst, id, seq);
+        let t0 = std::time::Instant::now();
+        tunnel.send_packet(&packet)?;
+        print!("icmp {src} -> {dst} seq={seq}: ");
+        loop {
+            match tunnel.recv_packet()? {
+                Some(pkt) => {
+                    if tunnel::match_icmp_echo_reply(&pkt, dst, src, id) == Some(seq) {
+                        let ms = t0.elapsed().as_secs_f64() * 1000.0;
+                        println!("reply in {ms:.1} ms");
+                        rtts.push(ms);
+                        replies += 1;
+                        break;
+                    }
+                }
+                None => {
+                    if t0.elapsed() >= wait {
+                        println!("timeout after {} ms", wait.as_millis());
+                        break;
+                    }
+                }
+            }
+        }
+        if seq < count {
+            std::thread::sleep(Duration::from_millis(200));
+        }
+    }
+    tunnel.shutdown();
+    let summary = if rtts.is_empty() {
+        format!("icmp summary: {replies}/{count} replies")
+    } else {
+        let min = rtts.iter().cloned().fold(f64::INFINITY, f64::min);
+        let max = rtts.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
+        format!("icmp summary: {replies}/{count} replies, rtt min {min:.1} ms max {max:.1} ms")
+    };
+    println!("{summary}");
+    logout_short(&mut client, &info.urls.logout);
+    if replies == 0 {
+        bail!("no ICMP echo reply received through the tunnel");
+    }
     Ok(())
 }
 
@@ -265,9 +360,16 @@ fn cmd_connect(o: &Opts) -> Result<()> {
         println!("warning: no routes selected; only the tunnel interface will be created");
     }
     let duration = o.seconds.map(Duration::from_secs);
-    let result = platform::run_tunnel(tunnel, &params, &routes, mtu, duration);
+    let result = platform::run_tunnel(
+        tunnel,
+        &params,
+        &routes,
+        mtu,
+        duration,
+        o.stop_file.as_deref(),
+    );
     // Best-effort logout on the control channel; tunnel shutdown happened in run_tunnel.
-    let _ = client.get(&info.urls.logout, svpn_core::CLIENT_UA);
+    logout_short(&mut client, &info.urls.logout);
     result
 }
 
@@ -315,6 +417,7 @@ fn real_main() -> Result<()> {
         "discover" => cmd_discover(&o),
         "login" => cmd_login(&o),
         "tunnel-test" => cmd_tunnel_test(&o),
+        "icmp-test" => cmd_icmp_test(&o),
         "connect" => cmd_connect(&o),
         "doctor" => cmd_doctor(),
         other => bail!("unknown command '{other}' (see --help)"),

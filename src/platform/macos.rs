@@ -5,9 +5,12 @@
 
 use crate::bail;
 use crate::error::{Context, Error, Result};
-use crate::tunnel::{Ipv4Net, Tunnel, TunnelParams};
+use crate::tunnel::{
+    build_icmp_echo_request, match_icmp_echo_reply, Ipv4Net, Tunnel, TunnelParams,
+};
 use std::ffi::{c_char, c_int, c_void, CStr};
 use std::net::Ipv4Addr;
+use std::path::Path;
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -272,6 +275,7 @@ pub fn run(
     routes: &[Ipv4Net],
     mtu: u16,
     duration: Option<Duration>,
+    stop_file: Option<&Path>,
 ) -> Result<()> {
     let euid = unsafe { libc::geteuid() };
     if euid != 0 {
@@ -315,18 +319,57 @@ pub fn run(
     tunnel.set_read_timeout(Some(Duration::from_millis(10)))?;
     println!("connected; press Ctrl-C to disconnect");
 
+    // The gateway pushes KEEPALIVETIME (usually 30s): a client that only sits idle is
+    // disconnected. iNode keeps the session alive with a small client -> gateway ICMP echo
+    // request (the gateway statistics count it as "keepalive replies"). Send it a bit more
+    // often than the advertised interval so an idle tunnel survives.
+    let keepalive_interval = params
+        .keepalive_time
+        .filter(|&t| t > 0)
+        .map(|t| Duration::from_secs((t.saturating_mul(3) / 4).max(1)));
+    let keepalive_gateway = params.gateway;
+    let mut next_keepalive = keepalive_interval.map(|d| Instant::now() + d);
+    let mut keepalive_seq: u16 = 0;
+    let mut keepalives_sent: u64 = 0;
+    let mut keepalive_replies: u64 = 0;
+    const KEEPALIVE_ID: u16 = 0x5356; // "SV"
+
     let mut packet = vec![0u8; 65536];
     let mut sent_packets: u64 = 0;
     let mut received_packets: u64 = 0;
     let started = Instant::now();
     while !STOP.load(Ordering::SeqCst) {
+        // The GUI cannot rely on signals here (they may be ignored in the authorization
+        // context), so it drops a stop file that the data loop polls instead.
+        if stop_file.is_some_and(|path| path.exists()) {
+            println!("stop file detected; disconnecting");
+            break;
+        }
         if let Some(limit) = duration {
             if started.elapsed() >= limit {
                 println!("duration reached; disconnecting");
                 break;
             }
         }
+        if let (Some(deadline), Some(interval)) = (next_keepalive, keepalive_interval) {
+            if Instant::now() >= deadline {
+                if let Some(gw) = keepalive_gateway {
+                    keepalive_seq = keepalive_seq.wrapping_add(1);
+                    let echo =
+                        build_icmp_echo_request(params.address, gw, KEEPALIVE_ID, keepalive_seq);
+                    tunnel.send_packet(&echo)?;
+                    keepalives_sent += 1;
+                    if keepalives_sent == 1 {
+                        println!("keepalive: ICMP echo to {gw} every {}s", interval.as_secs());
+                    }
+                }
+                next_keepalive = Some(Instant::now() + interval);
+            }
+        }
         loop {
+            if STOP.load(Ordering::SeqCst) || stop_file.is_some_and(|path| path.exists()) {
+                break;
+            }
             match utun.read_ipv4(&mut packet)? {
                 Some(len) => {
                     tunnel.send_packet(&packet[..len])?;
@@ -336,8 +379,19 @@ pub fn run(
             }
         }
         for _ in 0..128 {
+            if STOP.load(Ordering::SeqCst) || stop_file.is_some_and(|path| path.exists()) {
+                break;
+            }
             match tunnel.recv_packet()? {
                 Some(packet) => {
+                    if let Some(gw) = keepalive_gateway {
+                        if match_icmp_echo_reply(&packet, gw, params.address, KEEPALIVE_ID)
+                            .is_some()
+                        {
+                            keepalive_replies += 1;
+                            continue;
+                        }
+                    }
                     utun.write_ipv4(&packet)?;
                     received_packets += 1;
                 }
@@ -349,6 +403,7 @@ pub fn run(
             received_packets = 0;
         }
     }
+    println!("keepalive: sent {keepalives_sent}, replies {keepalive_replies}");
     tunnel.shutdown();
     Ok(())
 }

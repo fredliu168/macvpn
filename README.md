@@ -2,7 +2,7 @@
 
 从零自研的 H3C iNode 兼容 SSL VPN 客户端（macOS 目标）。协议核心用 Rust 编写，只有标准 TLS/XML/Base64 依赖，没有搬运现成 VPN 客户端代码。
 
-当前状态：**协议核心 + 命令行工具 `svpnctl` + 最小 SwiftUI 菜单栏外壳骨架**。Windows 开发机上已通过单元测试与模拟网关集成测试，并用真实账号对真实网关完成了完整连接验证：固定指纹 TLS → 登录 → `NET_EXTEND` → Wintun 虚拟网卡 → 经隧道 ICMP 往返 3/3。真实网关的地址、账号与口令不写入仓库。macOS 上的 Swift 编译、`utun` 实连仍待在 Mac 上验收。最初的实现调研与方案对比见 [docs/可行性报告.md](docs/可行性报告.md)。
+当前状态：**协议核心 + 命令行工具 `svpnctl` + SwiftUI macOS App（主窗口 + 菜单栏）**。Windows 开发机上已通过单元测试与模拟网关集成测试，并用真实账号对真实网关完成了完整连接验证：固定指纹 TLS → 登录 → `NET_EXTEND` → Wintun 虚拟网卡 → 经隧道 ICMP 往返 3/3。macOS 上已完成 Rust 核心、隧道内 ICMP、`utun` 实连与 SwiftUI App 的实机验收（见下）。真实网关的地址、账号与口令不写入仓库。最初的实现调研与方案对比见 [docs/可行性报告.md](docs/可行性报告.md)。
 
 ## 目录
 
@@ -16,15 +16,14 @@
 | `src/platform/mod.rs` | 路由选择与安全校验：拒绝默认路由、拒绝捕获网关自身的网段、应用 `EXCLUDE ROUTES` |
 | `src/platform/macos.rs` | macOS `utun`（`PF_SYSTEM`/`SYSPROTO_CONTROL`）+ `ifconfig`/`route` 后端，仅 macOS 编译 |
 | `src/platform/windows.rs` | Windows 真连测试后端：动态加载官方 amd64 `wintun.dll`（0.14.1），创建临时 Wintun 适配器 + `netsh` 地址/路由，退出时清理；仅 Windows 编译 |
-| `src/bin/svpnctl.rs` | CLI：`probe` / `discover` / `login` / `tunnel-test` / `connect` / `doctor` |
+| `src/bin/svpnctl.rs` | CLI：`probe` / `discover` / `login` / `tunnel-test` / `icmp-test` / `connect` / `doctor` |
 | `tests/mock_gateway.rs` | 本地模拟 TLS 网关：坏指纹不泄漏 HTTP、分块发现 XML、登录编码、Cookie、NET_EXTEND、双向帧回显 |
-| `macos/SVPNMenuBar/App.swift` | SwiftUI 菜单栏/窗口壳：配置、`probe`/`discover` 调用、在 Terminal 中发起连接（密码在终端隐藏输入） |
-| `macos/Resources/console-connect.sh` | 隐藏输入口令 → 经 stdin 交给 `sudo svpnctl connect`，不把口令放进 argv/环境变量/磁盘 |
+| `macos/SVPNMenuBar/App.swift` / `AppModel.swift` / `Views.swift` | SwiftUI 主窗口 + 菜单栏 App：配置保存、探测证书/网关能力、登录测试/ICMP 测试、管理员授权连接/断开、状态与日志 |
 | `scripts/build-macos-app.sh` | 在 macOS 上构建 release 核心与 `dist/SVPN.app`（默认 ad-hoc 签名，可用 `CODESIGN_IDENTITY` 指定） |
 
-## 本机实测记录（Windows 开发机）
+## 本机实测记录（Windows 开发机 / macOS）
 
-`cargo test --all-targets`：12 个单元测试 + 2 个模拟网关集成测试全部通过。
+`cargo test --all-targets`：13 个单元测试 + 2 个模拟网关集成测试全部通过。
 
 对真实网关的验证（不涉及账号口令；公网仓库中已隐去真实地址与证书指纹，下面用占位符表示）：
 
@@ -51,6 +50,17 @@ url.challenge: /_xml/login_challenge.cgi
 - `svpnctl tunnel-test`：`NET_EXTEND` 成功，网关下发隧道地址、内网网关、`KEEPALIVETIME` 与 12 条 IPv4 路由。
 - `svpnctl connect`（Windows Wintun 测试后端，管理员权限）：Wintun 驱动 0.14 加载成功，临时适配器 Up，静态地址与 `--route` 安装成功；对隧道内网关执行 `ping -n 3` 得到 **3/3 回复（约 20 ms）**。30 秒后自动断开，`packets: wintun->gateway=86 gateway->wintun=3`，退出码 0，测试适配器与路由已自动清理。
 - 测试凭据在本地进程内存中从已保存的 iNode profile 解密后直接经 stdin 交给 `svpnctl`，未写入命令行、环境变量、仓库或日志。测试后修复了两个仅影响 Windows 实测的问题：路由安全校验改为只保护外部 TLS 网关地址（隧道内网关应可路由）；Wintun 读到的 IPv6/ND 包直接跳过。
+
+**macOS 实连测试（2026-12-21，脱敏记录）：**
+
+- `cargo test --all-targets`：13 个单元测试 + 2 个模拟网关集成测试通过。
+- 真实网关：`probe` / `discover` / `login` / `tunnel-test` 均成功；`NET_EXTEND` 下发隧道地址、隧道网关、30s keepalive 与 12 条 IPv4 路由。
+- 新增 `svpnctl icmp-test`（直接走 `NET_EXTEND` 发 IPv4/ICMP，无需 utun 或 root）：隧道网关 3/3 回复（约 7 ms），网关推送的内网网段一个目标 2/2 回复（约 8 ms）。
+- `sudo svpnctl connect --route <隧道网关网段> --seconds 12`：成功创建 `utun`、配置隧道地址并安装路由；经 utun ping 隧道网关收到回复（首包发出时路由尚未装好，随后 2/2 回复约 16–18 ms）。到期自动断开，路由与 utun 已清理，默认路由未变。
+- SwiftUI App（`dist/SVPN.app`，ad-hoc 签名）编译、启动并验收：主窗口表单、探测证书、网关能力、登录测试、ICMP 测试均经界面验证成功；「连接 VPN」经系统管理员授权后创建 `utunN`、安装 12 条网关路由并显示已连接，持续 1 分 42 秒（期间内网一台 Linux 主机的 22 端口可达）；「断开连接」约 1 秒完成并 `SVPN_GUI_EXIT=0`，路由与 utun 清理干净。
+- 实测中发现并修复：网关下发的 30s `KEEPALIVETIME` 之前未使用，空闲约 30 秒连接被网关 reset。现在数据循环每 22 秒（3/4 间隔）向隧道网关发一个 ICMP Echo Request 保活，可保持连接超过 30 秒（1 分 42 秒仍正常）。
+- 管理员授权上下文中 SIGINT/SIGTERM 未让进程退出（kill 返回 0 但无效）；新增 `svpnctl connect --stop-file PATH` 由数据循环轮询文件优雅停止，GUI 断开走该路径；helper 保留 SIGINT→SIGTERM→SIGKILL 兜底。
+- macOS 上尚未完成：原生特权 helper / Keychain / Developer ID 签名公证；DNS、IPv6、全隧道未实现。
 
 ## 已实现的协议要点
 
@@ -98,6 +108,14 @@ unset SVPN_PW
 - 当前不修改 DNS，不分流 IPv6，不做默认全隧道。
 - 自签名证书会轮换；指纹失效时 `probe` 重新获取并与管理员核对后更新配置。
 
+无需 root 的隧道数据面诊断（不创建 utun，直接经 `NET_EXTEND` 发 IPv4/ICMP）：
+
+```sh
+printf '%s\n' "$SVPN_PW" | ./target/release/svpnctl icmp-test https://vpn.example.com:4430 \
+  --servercert REPLACE_WITH_GATEWAY_CERT_SHA256 --username '<你的账号>' --password-stdin \
+  --target <隧道网关> --count 3 --seconds 1
+```
+
 ### Windows 真实连接测试（使用官方 Wintun 驱动）
 
 Windows 数据面只用于验收协议核心，不是发布目标。需要管理员终端，并把官方 Wintun 0.14.1 的 `bin/amd64/wintun.dll` 放在 `svpnctl.exe` 同目录；`wintun.dll` 不纳入仓库。
@@ -121,13 +139,20 @@ svpnctl connect https://vpn.example.com:4430 --servercert REPLACE_WITH_GATEWAY_C
 open dist/SVPN.app
 ```
 
-依赖：Xcode Command Line Tools、Rust 工具链、Homebrew 不需要。脚本会编译本机架构的 `svpnctl` 与 `SVPN.app`。当前 GUI 是骨架：配置保存在 UserDefaults，`Probe`/`Discover` 在界面内运行并显示输出；“Connect in Terminal…” 会让 Terminal 运行随包的隐藏口令脚本，再由 `sudo svpnctl connect` 建隧道。密码不保存在 App 内。生成产物默认 ad-hoc 签名，正式分发需要 Developer ID、公证，以及后续的原生特权 helper（不要用管理员终端当长期方案）。
+依赖：Xcode Command Line Tools、Rust 工具链，不需要 Homebrew。脚本会编译本机架构的 `svpnctl` 与 `SVPN.app`，并修正 `arm64 → aarch64-apple-darwin` 的 Rust target 映射。
+
+App 功能：网关/指纹/用户名/路由/MTU 保存在 UserDefaults，密码只在进程内存（SecureField）中；可以探测证书并一键填入指纹、查询网关能力、从「诊断」菜单运行登录测试/隧道内 ICMP 测试/`doctor`；主窗口和菜单栏都显示连接状态并可连接/断开。主窗口有「运行日志」，连接时日志实时刷新。
+
+「连接 VPN」通过系统管理员授权对话框运行 root 侧的短生命周期 helper（`osascript … with administrator privileges`）。每次连接会在 `/private/tmp` 下建 0700 的临时目录，放入 svpnctl 副本、helper 脚本和 0600 的一次性密码文件；helper 启动 `svpnctl connect` 后等待，GUI 解析 stdout 更新状态。「断开连接」写 stop 文件，`svpnctl` 数据循环轮询该文件后优雅退出并清理路由；helper 在 4 秒未退出时按 SIGINT → SIGTERM → SIGKILL 兜底，也监视 GUI 的 PID（App 意外退出时自动发起断开）。临时目录和密码文件随连接结束删除。
+
+连接空闲时，客户端按 `NET_EXTEND` 下发的 `KEEPALIVETIME` 的 3/4 间隔（30s → 22s）向隧道网关发 ICMP Echo Request 保活；网关约 30 秒收不到数据/保活会 reset 连接。
+
+生成产物默认 ad-hoc 签名；正式分发仍需要 Developer ID、公证，以及后续的原生特权 helper（当前每次连接都会弹管理员授权框，`osascript` 方案是过渡实现）。
 
 ## 尚未完成 / 下一步
 
 - Windows 上用真实账号验证了 `/_xml/login.cgi` 旧式入口、`NET_EXTEND` 与 Wintun 数据面（见上）。若其他网关版本拒绝该入口，下一步实现 `/svpn/vpnuser/login_submit.cgi` 新式入口（`<private>` 追加 `CURRENT_CHALLENG_TIME=...;LAST_CHALLENGE_TIME=...` 的挑战流程；核心编码算法已在 `makePrivateContent` 反汇编中确认）。
 - 验证码图片识别、SMS/IMC 二次认证、证书/智能卡认证尚未实现；实测网关 `vldimg=false`、仅口令认证。
-- macOS 后端与 SwiftUI 源码尚未在真实 Mac 上编译运行（本轮开发机为 Windows；已安装 `aarch64-apple-darwin` 的 Rust 标准库，但 Windows 上缺少 `ring` 所需的 C 交叉编译器，交叉 `cargo check` 停在 `cc: program not found`，故 macOS 侧代码只做了静态审阅）。
 - 原生日特权 helper（SMAppService/launchd + Unix socket）、Keychain 集成、签名公证。
 - IPv6、DNS 拆分、默认全隧道、DTLS/UDP 加速（如网关启用）与睡眠唤醒后重连。
 - 本实现基于 iNode PC 7.3 E0598 的静态/日志分析与本网关公开发现接口；其他网关版本可能需要差异适配。

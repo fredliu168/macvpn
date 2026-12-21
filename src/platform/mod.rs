@@ -59,8 +59,9 @@ pub fn run_tunnel(
     routes: &[Ipv4Net],
     mtu: u16,
     duration: Option<std::time::Duration>,
+    stop_file: Option<&std::path::Path>,
 ) -> Result<()> {
-    macos::run(tunnel, params, routes, mtu, duration)
+    macos::run(tunnel, params, routes, mtu, duration, stop_file)
 }
 
 #[cfg(target_os = "windows")]
@@ -70,8 +71,9 @@ pub fn run_tunnel(
     routes: &[Ipv4Net],
     mtu: u16,
     duration: Option<std::time::Duration>,
+    stop_file: Option<&std::path::Path>,
 ) -> Result<()> {
-    windows::run(tunnel, params, routes, mtu, duration)
+    windows::run(tunnel, params, routes, mtu, duration, stop_file)
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
@@ -81,6 +83,7 @@ pub fn run_tunnel(
     _routes: &[Ipv4Net],
     _mtu: u16,
     _duration: Option<std::time::Duration>,
+    _stop_file: Option<&std::path::Path>,
 ) -> Result<()> {
     Err(crate::error::Error(
         "the packet data path is only implemented for macOS utun and Windows Wintun".into(),

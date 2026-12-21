@@ -92,6 +92,13 @@ impl HttpClient {
         TlsStream::connect(&self.host, self.port, self.pin, self.timeout)
     }
 
+    /// Overrides the connect/read/write timeout for subsequent requests. Used for the
+    /// best-effort logout call, where the gateway may keep the connection open without a
+    /// Content-Length header.
+    pub fn set_timeout(&mut self, timeout: Duration) {
+        self.timeout = timeout;
+    }
+
     pub fn get(&mut self, path: &str, ua: &str) -> Result<HttpResponse> {
         self.request("GET", path, ua, None, &[])
     }

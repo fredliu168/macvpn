@@ -8,10 +8,10 @@ cd "$ROOT"
 
 ARCH="$(uname -m)"
 case "$ARCH" in
-  arm64|x86_64) ;;
+  arm64) RUST_TARGET="aarch64-apple-darwin" ;;
+  x86_64) RUST_TARGET="x86_64-apple-darwin" ;;
   *) print -u2 "unsupported host architecture: $ARCH"; exit 1 ;;
 esac
-RUST_TARGET="${ARCH}-apple-darwin"
 if ! rustup target list --installed | grep -qx "$RUST_TARGET"; then
   rustup target add "$RUST_TARGET"
 fi
@@ -28,10 +28,10 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$ROOT/macos/Info.plist" "$APP/Contents/Info.plist"
 swiftc -O -parse-as-library -target "${ARCH}-apple-macos13.0" \
   -framework SwiftUI -framework AppKit -framework Combine \
-  -o "$APP/Contents/MacOS/SVPN" "$ROOT/macos/SVPNMenuBar/App.swift"
+  -swift-version 5 \
+  -o "$APP/Contents/MacOS/SVPN" "$ROOT"/macos/SVPNMenuBar/*.swift
 cp "$ENGINE" "$APP/Contents/Resources/svpnctl"
-cp "$ROOT/macos/Resources/console-connect.sh" "$APP/Contents/Resources/console-connect.sh"
-chmod 755 "$APP/Contents/MacOS/SVPN" "$APP/Contents/Resources/svpnctl" "$APP/Contents/Resources/console-connect.sh"
+chmod 755 "$APP/Contents/MacOS/SVPN" "$APP/Contents/Resources/svpnctl"
 
 IDENTITY="${CODESIGN_IDENTITY:--}"
 codesign --force --deep --sign "$IDENTITY" "$APP"

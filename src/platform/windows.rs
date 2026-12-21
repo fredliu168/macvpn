@@ -186,6 +186,7 @@ pub fn run(
     routes: &[Ipv4Net],
     _mtu: u16,
     duration: Option<Duration>,
+    _stop_file: Option<&std::path::Path>,
 ) -> Result<()> {
     let api = WintunApi::load()?;
     let version = unsafe { (api.driver_version)() };

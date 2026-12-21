@@ -241,6 +241,74 @@ pub fn validate_ipv4_packet(packet: &[u8]) -> Result<()> {
     Ok(())
 }
 
+/// RFC 1071 one's-complement checksum.
+fn internet_checksum(data: &[u8]) -> u16 {
+    let mut sum = 0u32;
+    let mut chunks = data.chunks_exact(2);
+    for c in &mut chunks {
+        sum += u32::from(u16::from_be_bytes([c[0], c[1]]));
+    }
+    if let [last] = chunks.remainder() {
+        sum += u32::from(*last) << 8;
+    }
+    while (sum >> 16) != 0 {
+        sum = (sum & 0xffff) + (sum >> 16);
+    }
+    !(sum as u16)
+}
+
+/// Builds an IPv4 packet carrying an ICMP echo request, for the NET_EXTEND data path.
+pub fn build_icmp_echo_request(src: Ipv4Addr, dst: Ipv4Addr, id: u16, seq: u16) -> Vec<u8> {
+    const PAYLOAD: &[u8] = b"svpn-mac";
+    let total = 20 + 8 + PAYLOAD.len();
+    let mut p = vec![0u8; total];
+    p[0] = 0x45;
+    p[2..4].copy_from_slice(&(total as u16).to_be_bytes());
+    p[4..6].copy_from_slice(&id.to_be_bytes());
+    p[8] = 64;
+    p[9] = 1; // ICMP
+    p[12..16].copy_from_slice(&src.octets());
+    p[16..20].copy_from_slice(&dst.octets());
+    let ip_sum = internet_checksum(&p[..20]);
+    p[10..12].copy_from_slice(&ip_sum.to_be_bytes());
+    p[20] = 8; // echo request
+    p[24..26].copy_from_slice(&id.to_be_bytes());
+    p[26..28].copy_from_slice(&seq.to_be_bytes());
+    p[28..].copy_from_slice(PAYLOAD);
+    let icmp_sum = internet_checksum(&p[20..]);
+    p[22..24].copy_from_slice(&icmp_sum.to_be_bytes());
+    p
+}
+
+/// If `packet` is an ICMP echo reply from `expected_src` to `expected_dst` with `id`, returns
+/// the echo sequence number.
+pub fn match_icmp_echo_reply(
+    packet: &[u8],
+    expected_src: Ipv4Addr,
+    expected_dst: Ipv4Addr,
+    id: u16,
+) -> Option<u16> {
+    if packet.len() < 28 || packet[0] >> 4 != 4 {
+        return None;
+    }
+    let ihl = usize::from(packet[0] & 0x0f) * 4;
+    if ihl < 20 || ihl + 8 > packet.len() || packet[9] != 1 {
+        return None;
+    }
+    if Ipv4Addr::new(packet[12], packet[13], packet[14], packet[15]) != expected_src
+        || Ipv4Addr::new(packet[16], packet[17], packet[18], packet[19]) != expected_dst
+    {
+        return None;
+    }
+    if packet[ihl] != 0 || packet[ihl + 1] != 0 {
+        return None;
+    }
+    if u16::from_be_bytes([packet[ihl + 4], packet[ihl + 5]]) != id {
+        return None;
+    }
+    Some(u16::from_be_bytes([packet[ihl + 6], packet[ihl + 7]]))
+}
+
 /// Wraps an IPv4 packet in the 4-byte H3C tunnel frame header.
 pub fn encode_frame(packet: &[u8]) -> Result<Vec<u8>> {
     validate_ipv4_packet(packet)?;
@@ -480,5 +548,35 @@ mod tests {
         );
         assert!(Ipv4Net::from_str("10.0.0.0/33").is_err());
         assert!(Ipv4Net::from_str("10.0.0.0/255.0.255.0").is_err());
+    }
+
+    #[test]
+    fn icmp_echo_request_is_well_formed_and_reply_matches() {
+        let src = Ipv4Addr::new(10, 1, 1, 3);
+        let dst = Ipv4Addr::new(10, 1, 1, 1);
+        let req = build_icmp_echo_request(src, dst, 0x4242, 7);
+        assert_eq!(req.len(), 36);
+        assert_eq!(req[9], 1);
+        assert_eq!(req[20], 8);
+        // Recompute the IPv4 header checksum: it must validate to zero.
+        assert_eq!(internet_checksum(&req[..20]), 0);
+        assert_eq!(internet_checksum(&req[20..]), 0);
+        validate_ipv4_packet(&req).unwrap();
+
+        let mut reply = vec![0u8; 20];
+        reply[0] = 0x45;
+        reply[2..4].copy_from_slice(&(20u16 + 8).to_be_bytes());
+        reply[9] = 1;
+        reply[12..16].copy_from_slice(&dst.octets());
+        reply[16..20].copy_from_slice(&src.octets());
+        let mut icmp = vec![0u8; 8];
+        icmp[0] = 0; // echo reply
+        icmp[4..6].copy_from_slice(&0x4242u16.to_be_bytes());
+        icmp[6..8].copy_from_slice(&7u16.to_be_bytes());
+        reply.extend_from_slice(&icmp);
+        assert_eq!(match_icmp_echo_reply(&reply, dst, src, 0x4242), Some(7));
+        assert_eq!(match_icmp_echo_reply(&reply, dst, src, 0x4243), None);
+        assert_eq!(match_icmp_echo_reply(&reply, src, dst, 0x4242), None);
+        assert_eq!(match_icmp_echo_reply(&req, dst, src, 0x4242), None);
     }
 }
