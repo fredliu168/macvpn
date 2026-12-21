@@ -19,6 +19,7 @@
 | `src/bin/svpnctl.rs` | CLI：`probe` / `discover` / `login` / `tunnel-test` / `icmp-test` / `connect` / `doctor` |
 | `tests/mock_gateway.rs` | 本地模拟 TLS 网关：坏指纹不泄漏 HTTP、分块发现 XML、登录编码、Cookie、NET_EXTEND、双向帧回显 |
 | `macos/SVPNMenuBar/App.swift` / `AppModel.swift` / `Views.swift` | SwiftUI 主窗口 + 菜单栏 App：配置保存、探测证书/网关能力、登录测试/ICMP 测试、管理员授权连接/断开、状态与日志 |
+| `macos/Resources/AppIcon.icns` / `AppIcon-1024.png` | App 图标（盾牌+挂锁+隧道环），由 `scripts/make-app-icon.sh` 用 AppKit + SF Symbols 生成 |
 | `scripts/build-macos-app.sh` | 在 macOS 上构建 release 核心与 `dist/SVPN.app`（默认 ad-hoc 签名，可用 `CODESIGN_IDENTITY` 指定） |
 
 ## 本机实测记录（Windows 开发机 / macOS）
@@ -140,6 +141,8 @@ open dist/SVPN.app
 ```
 
 依赖：Xcode Command Line Tools、Rust 工具链，不需要 Homebrew。脚本会编译本机架构的 `svpnctl` 与 `SVPN.app`，并修正 `arm64 → aarch64-apple-darwin` 的 Rust target 映射。
+
+图标由 `scripts/make-app-icon.sh` 生成并随构建拷入 `Contents/Resources/AppIcon.icns`（`Info.plist` 的 `CFBundleIconFile=AppIcon`）；如需重画，改 `scripts/make-app-icon.swift` 后重跑脚本。
 
 App 功能：网关/指纹/用户名/路由/MTU 保存在 UserDefaults，密码只在进程内存（SecureField）中；可以探测证书并一键填入指纹、查询网关能力、从「诊断」菜单运行登录测试/隧道内 ICMP 测试/`doctor`；主窗口和菜单栏都显示连接状态并可连接/断开。主窗口有「运行日志」，连接时日志实时刷新。
 

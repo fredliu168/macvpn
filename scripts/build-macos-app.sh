@@ -31,6 +31,7 @@ swiftc -O -parse-as-library -target "${ARCH}-apple-macos13.0" \
   -swift-version 5 \
   -o "$APP/Contents/MacOS/SVPN" "$ROOT"/macos/SVPNMenuBar/*.swift
 cp "$ENGINE" "$APP/Contents/Resources/svpnctl"
+cp "$ROOT/macos/Resources/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
 chmod 755 "$APP/Contents/MacOS/SVPN" "$APP/Contents/Resources/svpnctl"
 
 IDENTITY="${CODESIGN_IDENTITY:--}"
