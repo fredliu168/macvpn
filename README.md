@@ -61,7 +61,7 @@ url.challenge: /_xml/login_challenge.cgi
 - SwiftUI App（`dist/SVPN.app`，ad-hoc 签名）编译、启动并验收：主窗口表单、探测证书、网关能力、登录测试、ICMP 测试均经界面验证成功；「连接 VPN」经系统管理员授权后创建 `utunN`、安装 12 条网关路由并显示已连接，持续 1 分 42 秒（期间内网一台 Linux 主机的 22 端口可达）；「断开连接」约 1 秒完成并 `SVPN_GUI_EXIT=0`，路由与 utun 清理干净。
 - 实测中发现并修复：网关下发的 30s `KEEPALIVETIME` 之前未使用，空闲约 30 秒连接被网关 reset。现在数据循环每 22 秒（3/4 间隔）向隧道网关发一个 ICMP Echo Request 保活，可保持连接超过 30 秒（1 分 42 秒仍正常）。
 - 管理员授权上下文中 SIGINT/SIGTERM 未让进程退出（kill 返回 0 但无效）；新增 `svpnctl connect --stop-file PATH` 由数据循环轮询文件优雅停止，GUI 断开走该路径；helper 保留 SIGINT→SIGTERM→SIGKILL 兜底。
-- macOS 上尚未完成：原生特权 helper / Keychain / Developer ID 签名公证；DNS、IPv6、全隧道未实现。
+- macOS 上尚未完成：原生特权 helper / Developer ID 签名公证；DNS、IPv6、全隧道未实现。
 
 ## 已实现的协议要点
 
@@ -144,7 +144,7 @@ open dist/SVPN.app
 
 图标由 `scripts/make-app-icon.sh` 生成并随构建拷入 `Contents/Resources/AppIcon.icns`（`Info.plist` 的 `CFBundleIconFile=AppIcon`）；如需重画，改 `scripts/make-app-icon.swift` 后重跑脚本。
 
-App 功能：网关/指纹/用户名/路由/MTU 保存在 UserDefaults，密码只在进程内存（SecureField）中；可以探测证书并一键填入指纹、查询网关能力、从「诊断」菜单运行登录测试/隧道内 ICMP 测试/`doctor`；主窗口有「运行日志」，连接时日志实时刷新。主窗口为窄版单列布局（默认宽 300、高 652；最小宽 280，可缩放）。
+App 功能：网关/指纹/用户名/路由/MTU 保存在 UserDefaults，密码默认只在进程内存（SecureField）中；勾选「保存密码到钥匙串」后存入 macOS 登录钥匙串（`service=dev.yg.svpn`、`account=vpn-password`），下次启动自动填回，取消勾选即删除；可以探测证书并一键填入指纹、查询网关能力、从「诊断」菜单运行登录测试/隧道内 ICMP 测试/`doctor`；主窗口有「运行日志」，连接时日志实时刷新。主窗口为窄版单列布局（默认宽 300、高 652；最小宽 280，可缩放）。
 
 App 是菜单栏常驻应用（`Info.plist` 的 `LSUIElement=true`，不显示 Dock 图标）：左键单击状态栏图标直接显示/恢复主窗口；右键菜单提供显示窗口、连接/断开 VPN、退出。点窗口关闭按钮或黄色最小化按钮都只是隐藏到状态栏，主窗口的状态栏图标始终在，再次点击即可显示。
 
@@ -158,7 +158,7 @@ App 是菜单栏常驻应用（`Info.plist` 的 `LSUIElement=true`，不显示 D
 
 - Windows 上用真实账号验证了 `/_xml/login.cgi` 旧式入口、`NET_EXTEND` 与 Wintun 数据面（见上）。若其他网关版本拒绝该入口，下一步实现 `/svpn/vpnuser/login_submit.cgi` 新式入口（`<private>` 追加 `CURRENT_CHALLENG_TIME=...;LAST_CHALLENGE_TIME=...` 的挑战流程；核心编码算法已在 `makePrivateContent` 反汇编中确认）。
 - 验证码图片识别、SMS/IMC 二次认证、证书/智能卡认证尚未实现；实测网关 `vldimg=false`、仅口令认证。
-- 原生日特权 helper（SMAppService/launchd + Unix socket）、Keychain 集成、签名公证。
+- 原生特权 helper（SMAppService/launchd + Unix socket）、签名公证。
 - IPv6、DNS 拆分、默认全隧道、DTLS/UDP 加速（如网关启用）与睡眠唤醒后重连。
 - 本实现基于 iNode PC 7.3 E0598 的静态/日志分析与本网关公开发现接口；其他网关版本可能需要差异适配。
 

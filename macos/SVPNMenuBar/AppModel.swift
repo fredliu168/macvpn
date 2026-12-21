@@ -2,6 +2,7 @@ import AppKit
 import Combine
 import Darwin
 import Foundation
+import Security
 
 /// High-level state of the VPN connection owned by the GUI.
 enum ConnectionState: Equatable {
@@ -45,7 +46,25 @@ final class AppModel: ObservableObject {
 
     // MARK: Volatile state (never persisted)
 
-    @Published var password: String = ""
+    @Published var password: String = "" {
+        didSet {
+            guard rememberPassword, !isRestoringPassword else { return }
+            schedulePasswordSave()
+        }
+    }
+    /// Opt-in persistence: when true the password is stored in the macOS login Keychain
+    /// (never in UserDefaults). Unchecking deletes the saved item.
+    @Published var rememberPassword: Bool {
+        didSet {
+            UserDefaults.standard.set(rememberPassword, forKey: "rememberPassword")
+            passwordSaveTask?.cancel()
+            if rememberPassword {
+                savePasswordToKeychain()
+            } else {
+                deleteSavedPassword()
+            }
+        }
+    }
     /// Only controls the SecureField visibility in the UI; not persisted.
     @Published var showPassword: Bool = false
     @Published private(set) var state: ConnectionState = .disconnected
@@ -63,6 +82,8 @@ final class AppModel: ObservableObject {
     private var connectLogURL: URL?
     private var stopURL: URL?
     private var pollTask: Task<Void, Never>?
+    private var passwordSaveTask: Task<Void, Never>?
+    private var isRestoringPassword = false
 
     init() {
         let d = UserDefaults.standard
@@ -77,6 +98,80 @@ final class AppModel: ObservableObject {
         }
         mtu = d.string(forKey: "mtu") ?? "1400"
         output = "就绪。填写网关和证书指纹后，可先「探测证书」，再连接 VPN。"
+        let savedRemember = d.bool(forKey: "rememberPassword")
+        rememberPassword = savedRemember
+        if savedRemember, let saved = Self.readPasswordFromKeychain() {
+            isRestoringPassword = true
+            password = saved
+            isRestoringPassword = false
+        }
+    }
+
+    // MARK: - Optional password storage (macOS Keychain)
+
+    private static let keychainService = "dev.yg.svpn"
+    private static let keychainAccount = "vpn-password"
+
+    private static func keychainQuery() -> [String: Any] {
+        [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: keychainService,
+            kSecAttrAccount as String: keychainAccount,
+        ]
+    }
+
+    private static func readPasswordFromKeychain() -> String? {
+        var query = keychainQuery()
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        var item: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &item)
+        guard status == errSecSuccess, let data = item as? Data else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    private func schedulePasswordSave() {
+        passwordSaveTask?.cancel()
+        passwordSaveTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 300_000_000)
+            guard !Task.isCancelled, let self, self.rememberPassword else { return }
+            self.savePasswordToKeychain()
+        }
+    }
+
+    private func flushPasswordToKeychain() {
+        passwordSaveTask?.cancel()
+        if rememberPassword { savePasswordToKeychain() }
+    }
+
+    private func savePasswordToKeychain() {
+        guard rememberPassword, !password.isEmpty else { return }
+        let query = Self.keychainQuery()
+        let data = Data(password.utf8)
+        let update: [String: Any] = [kSecValueData as String: data]
+        var status = SecItemUpdate(query as CFDictionary, update as CFDictionary)
+        if status == errSecItemNotFound {
+            var add = query
+            add[kSecValueData as String] = data
+            add[kSecAttrLabel as String] = "SVPN VPN 密码"
+            status = SecItemAdd(add as CFDictionary, nil)
+        }
+        if status != errSecSuccess {
+            reportKeychainError("保存密码", status)
+        }
+    }
+
+    private func deleteSavedPassword() {
+        let status = SecItemDelete(Self.keychainQuery() as CFDictionary)
+        if status != errSecSuccess && status != errSecItemNotFound {
+            reportKeychainError("删除已保存密码", status)
+        }
+    }
+
+    private func reportKeychainError(_ action: String, _ status: OSStatus) {
+        let detail = (SecCopyErrorMessageString(status, nil) as String?) ?? "OSStatus \(status)"
+        alertMessage = "钥匙串\(action)失败：\(detail)"
+        NSLog("SVPN keychain %@ failed: %d %@", action, status, detail)
     }
 
     // MARK: - Helpers
@@ -223,6 +318,7 @@ final class AppModel: ObservableObject {
             alertMessage = "密码中不能包含换行符。"
             return
         }
+        flushPasswordToKeychain()
         runForeground(
             label: "正在做登录测试…",
             arguments: ["login", gw, "--servercert", pinText, "--username", user, "--password-stdin"],
@@ -239,6 +335,7 @@ final class AppModel: ObservableObject {
         guard !pinText.isEmpty else { alertMessage = "请先填写证书 SHA-256 指纹。"; return }
         guard !user.isEmpty else { alertMessage = "请先填写用户名。"; return }
         guard !password.isEmpty else { alertMessage = "请先填写 VPN 密码。"; return }
+        flushPasswordToKeychain()
         runForeground(
             label: "正在做隧道内 ICMP 测试…",
             arguments: [
@@ -332,6 +429,7 @@ final class AppModel: ObservableObject {
     func connect() -> Bool {
         guard !state.isBusy, busyLabel == nil else { return false }
         guard let plan = makeConnectPlan() else { return false }
+        flushPasswordToKeychain()
         do {
             try launchConnect(plan)
             return true
@@ -568,6 +666,7 @@ final class AppModel: ObservableObject {
     /// Called just before the app terminates. The root helper also watches our PID, so an
     /// unexpected app exit still tears the tunnel down.
     func prepareForTermination() {
+        flushPasswordToKeychain()
         if state == .connected || state == .connecting {
             if let stopURL {
                 try? Data("stop\n".utf8).write(to: stopURL, options: [])

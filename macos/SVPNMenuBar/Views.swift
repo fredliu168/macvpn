@@ -222,9 +222,11 @@ struct ContentView: View {
                         .controlSize(.small)
                         .accessibilityIdentifier("gatewayRoutesToggle")
                 }
-                Text("密码仅内存 · 不落盘")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                Toggle("保存密码到钥匙串", isOn: $model.rememberPassword)
+                    .font(.caption)
+                    .controlSize(.small)
+                    .help("勾选后密码保存在 macOS 登录钥匙串，下次启动自动填入；取消勾选会删除已保存的密码。")
+                    .accessibilityIdentifier("rememberPasswordToggle")
             }
             .disabled(model.state.isBusy || model.busyLabel != nil)
         }

@@ -27,7 +27,7 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$ROOT/macos/Info.plist" "$APP/Contents/Info.plist"
 swiftc -O -parse-as-library -target "${ARCH}-apple-macos13.0" \
-  -framework SwiftUI -framework AppKit -framework Combine \
+  -framework SwiftUI -framework AppKit -framework Combine -framework Security \
   -swift-version 5 \
   -o "$APP/Contents/MacOS/SVPN" "$ROOT"/macos/SVPNMenuBar/*.swift
 cp "$ENGINE" "$APP/Contents/Resources/svpnctl"
