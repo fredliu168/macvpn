@@ -1,6 +1,8 @@
 import AppKit
 import SwiftUI
 
+/// Compact main-window content. The window itself is a plain NSWindow owned by AppDelegate
+/// (so the app can live in the menu bar and restore the window on a status-item click).
 struct ContentView: View {
     @ObservedObject var model: AppModel
 
@@ -9,16 +11,16 @@ struct ContentView: View {
             header
             Divider()
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: 8) {
                     gatewayCard
                     accountCard
                     actionBar
                     logCard
                 }
-                .padding(20)
+                .padding(12)
             }
         }
-        .frame(minWidth: 760, minHeight: 600)
+        .frame(minWidth: 560, minHeight: 420)
         .background(Color(nsColor: .windowBackgroundColor))
         .alert(
             "SVPN",
@@ -36,39 +38,39 @@ struct ContentView: View {
     // MARK: Header
 
     private var header: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 8) {
             ZStack {
-                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .fill(Color.accentColor.opacity(0.14))
                 Image(systemName: "lock.shield.fill")
-                    .font(.system(size: 23, weight: .semibold))
+                    .font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(Color.accentColor)
             }
-            .frame(width: 44, height: 44)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("SVPN").font(.title2.weight(.semibold))
-                Text("H3C SSL VPN 客户端 · macOS").font(.caption).foregroundStyle(.secondary)
+            .frame(width: 32, height: 32)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("SVPN").font(.title3.weight(.semibold))
+                Text("H3C SSL VPN 客户端 · macOS").font(.caption2).foregroundStyle(.secondary)
             }
             Spacer()
             if let busy = model.busyLabel {
-                HStack(spacing: 6) {
+                HStack(spacing: 5) {
                     ProgressView().controlSize(.small)
-                    Text(busy).font(.callout).foregroundStyle(.secondary)
+                    Text(busy).font(.caption).foregroundStyle(.secondary)
                 }
             }
             statusBadge
         }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 14)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
     }
 
     private var statusBadge: some View {
-        HStack(spacing: 6) {
-            Circle().fill(statusColor).frame(width: 8, height: 8)
-            Text(model.statusTitle).font(.callout.weight(.medium))
+        HStack(spacing: 5) {
+            Circle().fill(statusColor).frame(width: 6, height: 6)
+            Text(model.statusTitle).font(.caption.weight(.medium))
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 5)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 3)
         .background(Capsule().fill(statusColor.opacity(0.14)))
         .foregroundStyle(statusColor)
         .accessibilityIdentifier("statusBadge")
@@ -87,53 +89,58 @@ struct ContentView: View {
 
     private var gatewayCard: some View {
         SectionCard(title: "网关", systemImage: "network") {
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 8) {
                 field("网关地址") {
-                    HStack(spacing: 8) {
+                    HStack(spacing: 6) {
                         TextField("https://vpn.example.com:4430", text: $model.gateway)
                             .textFieldStyle(.roundedBorder)
-                            .font(.system(.body, design: .monospaced))
+                            .controlSize(.small)
+                            .font(.system(.callout, design: .monospaced))
                             .disabled(model.state.isBusy)
                             .accessibilityIdentifier("gatewayField")
                         Button("探测证书") { model.probe() }
+                            .controlSize(.small)
                             .disabled(model.state.isBusy || model.busyLabel != nil)
                             .accessibilityIdentifier("probeButton")
                     }
                 }
                 field("证书 SHA-256（hex 或 base64）") {
-                    HStack(spacing: 8) {
+                    HStack(spacing: 6) {
                         TextField("64 位十六进制，或 44 字符 base64", text: $model.pin)
                             .textFieldStyle(.roundedBorder)
+                            .controlSize(.small)
                             .font(.system(.caption, design: .monospaced))
                             .disabled(model.state.isBusy)
                             .accessibilityIdentifier("pinField")
                         Button("网关能力") { model.discover() }
+                            .controlSize(.small)
                             .disabled(model.state.isBusy || model.busyLabel != nil)
                             .accessibilityIdentifier("discoverButton")
                     }
                 }
                 if let fp = model.detectedFingerprint {
-                    HStack(spacing: 6) {
+                    HStack(spacing: 5) {
                         Image(systemName: "checkmark.seal.fill").foregroundStyle(.green)
                         Text("探测到指纹：\(fp)")
-                            .font(.system(.caption, design: .monospaced))
+                            .font(.system(.caption2, design: .monospaced))
                             .lineLimit(1)
                             .truncationMode(.middle)
                             .help(fp)
                         Spacer(minLength: 4)
-                        Button("填入指纹") {
+                        Button("填入") {
                             model.pin = fp
                             model.detectedFingerprint = nil
                         }
-                            .controlSize(.small)
-                            .accessibilityIdentifier("useFingerprintButton")
+                        .controlSize(.small)
+                        .accessibilityIdentifier("useFingerprintButton")
                     }
-                    .padding(8)
-                    .background(RoundedRectangle(cornerRadius: 6).fill(Color.green.opacity(0.10)))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 4)
+                    .background(RoundedRectangle(cornerRadius: 5).fill(Color.green.opacity(0.10)))
                 }
                 if let auth = model.authSummary {
-                    Text("认证能力：\(auth)")
-                        .font(.caption)
+                    Text("认证：\(auth)")
+                        .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
             }
@@ -144,17 +151,18 @@ struct ContentView: View {
 
     private var accountCard: some View {
         SectionCard(title: "账户与路由", systemImage: "person.badge.key") {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(alignment: .top, spacing: 12) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(alignment: .top, spacing: 8) {
                     field("用户名") {
                         TextField("VPN 用户名", text: $model.username)
                             .textFieldStyle(.roundedBorder)
+                            .controlSize(.small)
                             .accessibilityIdentifier("usernameField")
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
 
                     field("密码") {
-                        HStack(spacing: 6) {
+                        HStack(spacing: 4) {
                             Group {
                                 if model.showPassword {
                                     TextField("VPN 密码", text: $model.password)
@@ -163,6 +171,7 @@ struct ContentView: View {
                                 }
                             }
                             .textFieldStyle(.roundedBorder)
+                            .controlSize(.small)
                             .accessibilityIdentifier("passwordField")
 
                             Button {
@@ -177,11 +186,12 @@ struct ContentView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
 
-                HStack(alignment: .top, spacing: 12) {
+                HStack(alignment: .top, spacing: 8) {
                     field("额外路由（逗号或换行分隔）") {
                         TextField("例如 172.16.0.0/16", text: $model.routes)
                             .textFieldStyle(.roundedBorder)
-                            .font(.system(.callout, design: .monospaced))
+                            .controlSize(.small)
+                            .font(.system(.caption, design: .monospaced))
                             .accessibilityIdentifier("routesField")
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -189,17 +199,22 @@ struct ContentView: View {
                     field("MTU") {
                         TextField("1400", text: $model.mtu)
                             .textFieldStyle(.roundedBorder)
-                            .frame(width: 84)
+                            .controlSize(.small)
+                            .frame(width: 60)
                             .accessibilityIdentifier("mtuField")
                     }
                 }
 
-                Toggle("同时安装网关下发的路由", isOn: $model.gatewayRoutes)
-                    .accessibilityIdentifier("gatewayRoutesToggle")
-
-                Text("密码只保存在当前进程内存中，不写入偏好设置或日志。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                HStack(spacing: 8) {
+                    Toggle("同时安装网关下发的路由", isOn: $model.gatewayRoutes)
+                        .font(.caption)
+                        .controlSize(.small)
+                        .accessibilityIdentifier("gatewayRoutesToggle")
+                    Spacer(minLength: 4)
+                    Text("密码仅内存 · 不落盘")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
             }
             .disabled(model.state.isBusy || model.busyLabel != nil)
         }
@@ -208,8 +223,8 @@ struct ContentView: View {
     // MARK: Actions and connection detail
 
     private var actionBar: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 10) {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
                 primaryControl
                 Spacer()
                 diagnosticsMenu
@@ -218,17 +233,17 @@ struct ContentView: View {
                 connectedDetail
             }
             if case .failed(let message) = model.state {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                HStack(alignment: .firstTextBaseline, spacing: 5) {
                     Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.red)
                     Text(message)
-                        .font(.callout)
+                        .font(.caption)
                         .foregroundStyle(.red)
                         .textSelection(.enabled)
                 }
             }
             if model.state == .connecting {
-                Text("如系统弹出管理员授权框，请输入 macOS 管理员密码。")
-                    .font(.caption)
+                Text("请在弹出的系统授权框中输入 macOS 管理员密码。")
+                    .font(.caption2)
                     .foregroundStyle(.secondary)
             }
         }
@@ -242,18 +257,20 @@ struct ContentView: View {
                 model.connect()
             } label: {
                 Label("连接 VPN", systemImage: "play.fill")
-                    .frame(minWidth: 110)
+                    .font(.callout.weight(.medium))
+                    .frame(minWidth: 86)
             }
             .buttonStyle(.borderedProminent)
-            .controlSize(.large)
+            .controlSize(.regular)
             .disabled(model.busyLabel != nil)
             .keyboardShortcut(.defaultAction)
             .accessibilityIdentifier("connectButton")
         case .connecting:
-            HStack(spacing: 8) {
+            HStack(spacing: 6) {
                 ProgressView().controlSize(.small)
-                Text("正在连接…").font(.callout.weight(.medium))
+                Text("正在连接…").font(.caption.weight(.medium))
                 Button("取消连接") { model.disconnect() }
+                    .controlSize(.small)
                     .accessibilityIdentifier("cancelConnectButton")
             }
         case .connected:
@@ -261,16 +278,17 @@ struct ContentView: View {
                 model.disconnect()
             } label: {
                 Label("断开连接", systemImage: "stop.fill")
-                    .frame(minWidth: 110)
+                    .font(.callout.weight(.medium))
+                    .frame(minWidth: 86)
             }
             .buttonStyle(.borderedProminent)
             .tint(.red)
-            .controlSize(.large)
+            .controlSize(.regular)
             .accessibilityIdentifier("disconnectButton")
         case .disconnecting:
-            HStack(spacing: 8) {
+            HStack(spacing: 6) {
                 ProgressView().controlSize(.small)
-                Text("正在断开…").font(.callout.weight(.medium))
+                Text("正在断开…").font(.caption.weight(.medium))
             }
         }
     }
@@ -284,18 +302,19 @@ struct ContentView: View {
         } label: {
             Label("诊断", systemImage: "stethoscope")
         }
+        .controlSize(.small)
         .disabled(model.state.isBusy || model.busyLabel != nil)
         .accessibilityIdentifier("diagnosticsMenu")
     }
 
     private var connectedDetail: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 6) {
             Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
             if let iface = model.interfaceName {
-                Text(iface).font(.system(.callout, design: .monospaced))
+                Text(iface).font(.system(.caption, design: .monospaced))
             }
             if let addr = model.tunnelAddress {
-                Text(addr).font(.system(.callout, design: .monospaced))
+                Text(addr).font(.system(.caption, design: .monospaced))
             }
             if model.routeCount > 0 {
                 Text("\(model.routeCount) 条路由").foregroundStyle(.secondary)
@@ -305,42 +324,44 @@ struct ContentView: View {
                 ElapsedTime(since: since)
             }
         }
-        .padding(10)
-        .background(RoundedRectangle(cornerRadius: 8).fill(Color.green.opacity(0.08)))
+        .font(.caption)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .background(RoundedRectangle(cornerRadius: 6).fill(Color.green.opacity(0.08)))
     }
 
     // MARK: Log
 
     private var logCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Label("运行日志", systemImage: "terminal").font(.headline)
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                Label("运行日志", systemImage: "terminal").font(.subheadline.weight(.semibold))
                 Spacer()
                 Button("复制") { copyLog() }
                     .buttonStyle(.plain)
-                    .font(.caption)
+                    .font(.caption2)
                     .foregroundStyle(.secondary)
                 Button("清空") { model.clearLog() }
                     .buttonStyle(.plain)
-                    .font(.caption)
+                    .font(.caption2)
                     .foregroundStyle(.secondary)
             }
             ScrollViewReader { proxy in
                 ScrollView {
                     Text(model.output.isEmpty ? "（无输出）" : model.output)
-                        .font(.system(size: 11, design: .monospaced))
+                        .font(.system(size: 10, design: .monospaced))
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(10)
+                        .padding(6)
                     Color.clear.frame(height: 1).id("logBottom")
                 }
-                .frame(minHeight: 150, maxHeight: 240)
+                .frame(minHeight: 84, maxHeight: 130)
                 .background(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
                         .fill(Color(nsColor: .textBackgroundColor))
                 )
                 .overlay(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
                         .strokeBorder(Color.primary.opacity(0.10))
                 )
                 .onChange(of: model.output) { _ in
@@ -363,8 +384,8 @@ struct ContentView: View {
     private func field<Content: View>(_ title: String, @ViewBuilder content: () -> Content)
         -> some View
     {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(.caption).foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title).font(.caption2).foregroundStyle(.secondary)
             content()
         }
     }
@@ -382,18 +403,18 @@ struct SectionCard<Content: View>: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Label(title, systemImage: systemImage).font(.headline)
+        VStack(alignment: .leading, spacing: 7) {
+            Label(title, systemImage: systemImage).font(.subheadline.weight(.semibold))
             content
         }
-        .padding(16)
+        .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .fill(Color(nsColor: .controlBackgroundColor))
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
         )
     }
@@ -409,39 +430,9 @@ struct ElapsedTime: View {
                 String(
                     format: "%02d:%02d:%02d", seconds / 3600, (seconds % 3600) / 60, seconds % 60)
             )
-            .font(.system(.callout, design: .monospaced))
+            .font(.system(.caption, design: .monospaced))
             .foregroundStyle(.secondary)
             .accessibilityIdentifier("elapsedTime")
         }
-    }
-}
-
-struct MenuBarContent: View {
-    @ObservedObject var model: AppModel
-    @Environment(\.openWindow) private var openWindow
-
-    var body: some View {
-        Text(model.menuStatusLine)
-        Divider()
-        switch model.state {
-        case .connected:
-            Button("断开 VPN") { model.disconnect() }
-        case .connecting:
-            Button("取消连接") { model.disconnect() }
-        case .disconnecting:
-            Text("正在断开…").foregroundStyle(.secondary)
-        case .disconnected, .failed:
-            Button("连接 VPN") {
-                if !model.connect() { showWindow() }
-            }
-        }
-        Button("打开 SVPN") { showWindow() }
-        Divider()
-        Button("退出 SVPN") { NSApp.terminate(nil) }
-    }
-
-    private func showWindow() {
-        openWindow(id: "main")
-        NSApp.activate(ignoringOtherApps: true)
     }
 }

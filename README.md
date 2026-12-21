@@ -144,7 +144,9 @@ open dist/SVPN.app
 
 图标由 `scripts/make-app-icon.sh` 生成并随构建拷入 `Contents/Resources/AppIcon.icns`（`Info.plist` 的 `CFBundleIconFile=AppIcon`）；如需重画，改 `scripts/make-app-icon.swift` 后重跑脚本。
 
-App 功能：网关/指纹/用户名/路由/MTU 保存在 UserDefaults，密码只在进程内存（SecureField）中；可以探测证书并一键填入指纹、查询网关能力、从「诊断」菜单运行登录测试/隧道内 ICMP 测试/`doctor`；主窗口和菜单栏都显示连接状态并可连接/断开。主窗口有「运行日志」，连接时日志实时刷新。
+App 功能：网关/指纹/用户名/路由/MTU 保存在 UserDefaults，密码只在进程内存（SecureField）中；可以探测证书并一键填入指纹、查询网关能力、从「诊断」菜单运行登录测试/隧道内 ICMP 测试/`doctor`；主窗口有「运行日志」，连接时日志实时刷新。主窗口为紧凑布局（默认 640×560、可缩放）。
+
+App 是菜单栏常驻应用（`Info.plist` 的 `LSUIElement=true`，不显示 Dock 图标）：左键单击状态栏图标直接显示/恢复主窗口；右键菜单提供显示窗口、连接/断开 VPN、退出。点窗口关闭按钮或黄色最小化按钮都只是隐藏到状态栏，主窗口的状态栏图标始终在，再次点击即可显示。
 
 「连接 VPN」通过系统管理员授权对话框运行 root 侧的短生命周期 helper（`osascript … with administrator privileges`）。每次连接会在 `/private/tmp` 下建 0700 的临时目录，放入 svpnctl 副本、helper 脚本和 0600 的一次性密码文件；helper 启动 `svpnctl connect` 后等待，GUI 解析 stdout 更新状态。「断开连接」写 stop 文件，`svpnctl` 数据循环轮询该文件后优雅退出并清理路由；helper 在 4 秒未退出时按 SIGINT → SIGTERM → SIGKILL 兜底，也监视 GUI 的 PID（App 意外退出时自动发起断开）。临时目录和密码文件随连接结束删除。
 
