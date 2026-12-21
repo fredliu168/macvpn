@@ -148,6 +148,8 @@ App 功能：网关/指纹/用户名/路由/MTU 保存在 UserDefaults，密码�
 
 App 是菜单栏常驻应用（`Info.plist` 的 `LSUIElement=true`，不显示 Dock 图标）：左键单击状态栏图标直接显示/恢复主窗口；右键菜单提供显示窗口、连接/断开 VPN、退出。点窗口关闭按钮或黄色最小化按钮都只是隐藏到状态栏，主窗口的状态栏图标始终在，再次点击即可显示。
 
+应用主菜单提供标准「编辑」菜单（撤销/重做/剪切/复制/粘贴/全选，⌘Z/⌘X/⌘C/⌘V/⌘A），密码框可正常粘贴；⌘M 隐藏到状态栏。
+
 「连接 VPN」通过系统管理员授权对话框运行 root 侧的短生命周期 helper（`osascript … with administrator privileges`）。每次连接会在 `/private/tmp` 下建 0700 的临时目录，放入 svpnctl 副本、helper 脚本和 0600 的一次性密码文件；helper 启动 `svpnctl connect` 后等待，GUI 解析 stdout 更新状态。「断开连接」写 stop 文件，`svpnctl` 数据循环轮询该文件后优雅退出并清理路由；helper 在 4 秒未退出时按 SIGINT → SIGTERM → SIGKILL 兜底，也监视 GUI 的 PID（App 意外退出时自动发起断开）。临时目录和密码文件随连接结束删除。
 
 连接空闲时，客户端按 `NET_EXTEND` 下发的 `KEEPALIVETIME` 的 3/4 间隔（30s → 22s）向隧道网关发 ICMP Echo Request 保活；网关约 30 秒收不到数据/保活会 reset 连接。
