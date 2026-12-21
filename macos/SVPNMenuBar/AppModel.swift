@@ -323,7 +323,9 @@ final class AppModel: ObservableObject {
             label: "正在做登录测试…",
             arguments: ["login", gw, "--servercert", pinText, "--username", user, "--password-stdin"],
             stdin: password + "\n"
-        )
+        ) { [weak self] text in
+            if text.contains("login: ok") { self?.showPassword = false }
+        }
     }
 
     func icmpTest() {
@@ -343,7 +345,9 @@ final class AppModel: ObservableObject {
                 "--count", "3",
             ],
             stdin: password + "\n"
-        )
+        ) { [weak self] text in
+            if text.contains("icmp summary:") { self?.showPassword = false }
+        }
     }
 
     func doctor() {
@@ -600,6 +604,8 @@ final class AppModel: ObservableObject {
             state = .connected
             connectedAt = Date()
             busyLabel = nil
+            // After a successful login, always go back to the masked SecureField.
+            showPassword = false
         }
     }
 
