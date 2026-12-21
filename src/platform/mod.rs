@@ -1,7 +1,7 @@
-//! Route selection/validation and the macOS data-plane backend.
+//! Route selection/validation and platform data-plane backends (macOS utun, Windows Wintun test).
 
 use crate::bail;
-use crate::error::{Error, Result};
+use crate::error::Result;
 use crate::tunnel::{Ipv4Net, Tunnel, TunnelParams};
 use std::net::Ipv4Addr;
 
@@ -49,6 +49,8 @@ pub fn choose_routes(
 
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(target_os = "windows")]
+mod windows;
 
 #[cfg(target_os = "macos")]
 pub fn run_tunnel(
@@ -56,25 +58,47 @@ pub fn run_tunnel(
     params: &TunnelParams,
     routes: &[Ipv4Net],
     mtu: u16,
+    duration: Option<std::time::Duration>,
 ) -> Result<()> {
-    macos::run(tunnel, params, routes, mtu)
+    macos::run(tunnel, params, routes, mtu, duration)
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "windows")]
+pub fn run_tunnel(
+    tunnel: Tunnel,
+    params: &TunnelParams,
+    routes: &[Ipv4Net],
+    mtu: u16,
+    duration: Option<std::time::Duration>,
+) -> Result<()> {
+    windows::run(tunnel, params, routes, mtu, duration)
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 pub fn run_tunnel(
     _tunnel: Tunnel,
     _params: &TunnelParams,
     _routes: &[Ipv4Net],
     _mtu: u16,
+    _duration: Option<std::time::Duration>,
 ) -> Result<()> {
-    Err(Error(
-        "the packet data path uses macOS utun and is only built on macOS; use `discover`, `login` or the tests on this platform"
-            .into(),
+    Err(crate::error::Error(
+        "the packet data path is only implemented for macOS utun and Windows Wintun".into(),
     ))
 }
 
 pub fn data_plane_available() -> bool {
-    cfg!(target_os = "macos")
+    cfg!(any(target_os = "macos", target_os = "windows"))
+}
+
+pub fn data_plane_description() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "macOS utun backend compiled in"
+    } else if cfg!(target_os = "windows") {
+        "Windows Wintun test backend compiled in (needs wintun.dll + elevation)"
+    } else {
+        "not available in this build target"
+    }
 }
 
 #[cfg(test)]

@@ -10,7 +10,7 @@ use std::ffi::{c_char, c_int, c_void, CStr};
 use std::net::Ipv4Addr;
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const AF_SYSTEM: c_int = 32;
 const SYSPROTO_CONTROL: c_int = 2;
@@ -266,7 +266,13 @@ fn route_args(action: &str, net: &Ipv4Net, ifname: &str) -> Vec<String> {
     ]
 }
 
-pub fn run(mut tunnel: Tunnel, params: &TunnelParams, routes: &[Ipv4Net], mtu: u16) -> Result<()> {
+pub fn run(
+    mut tunnel: Tunnel,
+    params: &TunnelParams,
+    routes: &[Ipv4Net],
+    mtu: u16,
+    duration: Option<Duration>,
+) -> Result<()> {
     let euid = unsafe { libc::geteuid() };
     if euid != 0 {
         bail!("creating utun and installing routes requires root; run the command under sudo");
@@ -312,7 +318,14 @@ pub fn run(mut tunnel: Tunnel, params: &TunnelParams, routes: &[Ipv4Net], mtu: u
     let mut packet = vec![0u8; 65536];
     let mut sent_packets: u64 = 0;
     let mut received_packets: u64 = 0;
+    let started = Instant::now();
     while !STOP.load(Ordering::SeqCst) {
+        if let Some(limit) = duration {
+            if started.elapsed() >= limit {
+                println!("duration reached; disconnecting");
+                break;
+            }
+        }
         loop {
             match utun.read_ipv4(&mut packet)? {
                 Some(len) => {

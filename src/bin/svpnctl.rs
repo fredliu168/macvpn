@@ -19,7 +19,8 @@ USAGE:
   svpnctl probe    https://HOST:PORT
   svpnctl discover https://HOST:PORT --servercert PIN
   svpnctl login    https://HOST:PORT --servercert PIN --username USER --password-stdin
-  svpnctl connect  https://HOST:PORT --servercert PIN --username USER --password-stdin [--route CIDR]... [--gateway-routes] [--mtu 1400]
+  svpnctl tunnel-test https://HOST:PORT --servercert PIN --username USER --password-stdin [--seconds 3]
+  svpnctl connect  https://HOST:PORT --servercert PIN --username USER --password-stdin [--route CIDR]... [--gateway-routes] [--mtu 1400] [--seconds N]
   svpnctl doctor
 
 OPTIONS:
@@ -32,12 +33,14 @@ OPTIONS:
   --route CIDR       Extra IPv4 route to install (repeatable; default route is rejected)
   --gateway-routes   Also install routes pushed by the gateway in NET_EXTEND
   --mtu N            utun MTU for connect (576..1500, default 1400)
+  --seconds N        Auto-disconnect after N seconds (connect / tunnel-test)
   -h, --help         Show this help
 
 NOTES:
   * probe performs only a TLS handshake and prints the observed certificate fingerprint.
   * discover/login send no credentials until the pinned certificate is verified.
-  * connect's packet data path uses macOS utun and must run as root (sudo).
+  * tunnel-test logs in and opens NET_EXTEND, reports parameters and any packets received.
+  * connect uses macOS utun (root/sudo) or, on Windows test builds, Wintun + wintun.dll (elevated).
   * The client never retries a rejected password or verification code automatically.
 ";
 
@@ -53,6 +56,7 @@ struct Opts {
     routes: Vec<Ipv4Net>,
     gateway_routes: bool,
     mtu: Option<u16>,
+    seconds: Option<u64>,
 }
 
 fn parse_opts(args: &[String]) -> Result<Opts> {
@@ -78,6 +82,13 @@ fn parse_opts(args: &[String]) -> Result<Opts> {
                 o.routes.push(v.parse::<Ipv4Net>()?);
             }
             "--gateway-routes" => o.gateway_routes = true,
+            "--seconds" => {
+                let v = value("--seconds")?;
+                o.seconds = Some(
+                    v.parse::<u64>()
+                        .map_err(|_| svpn_core::Error("invalid --seconds value".into()))?,
+                );
+            }
             "--mtu" => {
                 let v = value("--mtu")?;
                 o.mtu = Some(
@@ -202,9 +213,34 @@ fn cmd_login(o: &Opts) -> Result<()> {
     Ok(())
 }
 
+fn cmd_tunnel_test(o: &Opts) -> Result<()> {
+    let seconds = o.seconds.unwrap_or(3).max(1);
+    let (mut client, info, meta) = login_flow(o)?;
+    let (mut tunnel, params) = tunnel::open_tunnel(&client, &meta.mac, Duration::from_secs(20))?;
+    println!("net_extend: ok");
+    println!("{}", params.summary());
+    tunnel.set_read_timeout(Some(Duration::from_millis(200)))?;
+    let started = std::time::Instant::now();
+    let mut count = 0u64;
+    let mut bytes = 0u64;
+    while started.elapsed() < Duration::from_secs(seconds) {
+        if let Some(pkt) = tunnel.recv_packet()? {
+            count += 1;
+            bytes += pkt.len() as u64;
+        }
+    }
+    tunnel.shutdown();
+    let _ = client.get(&info.urls.logout, svpn_core::CLIENT_UA);
+    println!(
+        "observed {count} gateway packet(s), {bytes} bytes in {}s (no packets sent)",
+        started.elapsed().as_secs()
+    );
+    Ok(())
+}
+
 fn cmd_connect(o: &Opts) -> Result<()> {
     if !platform::data_plane_available() {
-        bail!("connect needs the macOS utun data path; this build target does not have it. Run on macOS (sudo) to connect.");
+        bail!("connect needs a packet data-plane backend; this build target does not have one");
     }
     let mtu = o.mtu.unwrap_or(1400);
     if !(576..=1500).contains(&mtu) {
@@ -218,15 +254,18 @@ fn cmd_connect(o: &Opts) -> Result<()> {
     let (tunnel, params) = tunnel::open_tunnel(&client, &meta.mac, Duration::from_secs(20))?;
     println!("{}", params.summary());
     let (host, _port) = required_endpoint(o)?;
-    let gateway_ip = match params.gateway.or_else(|| resolve_ipv4(&host)) {
+    // Safety check targets the external TLS gateway endpoint, not params.gateway (which is the
+    // in-tunnel next hop and must stay reachable through the tunnel).
+    let gateway_ip = match resolve_ipv4(&host) {
         Some(ip) => ip,
-        None => bail!("cannot determine an IPv4 gateway address for route safety checks"),
+        None => bail!("cannot determine the gateway's IPv4 address for route safety checks"),
     };
     let routes = platform::choose_routes(&params, &o.routes, o.gateway_routes, gateway_ip)?;
     if routes.is_empty() {
-        println!("warning: no routes selected; only the utun interface will be created");
+        println!("warning: no routes selected; only the tunnel interface will be created");
     }
-    let result = platform::run_tunnel(tunnel, &params, &routes, mtu);
+    let duration = o.seconds.map(Duration::from_secs);
+    let result = platform::run_tunnel(tunnel, &params, &routes, mtu, duration);
     // Best-effort logout on the control channel; tunnel shutdown happened in run_tunnel.
     let _ = client.get(&info.urls.logout, svpn_core::CLIENT_UA);
     result
@@ -234,14 +273,7 @@ fn cmd_connect(o: &Opts) -> Result<()> {
 
 fn cmd_doctor() -> Result<()> {
     println!("os: {} / {}", std::env::consts::OS, std::env::consts::ARCH);
-    println!(
-        "data-plane: {}",
-        if platform::data_plane_available() {
-            "macOS utun backend compiled in"
-        } else {
-            "not available in this build target"
-        }
-    );
+    println!("data-plane: {}", platform::data_plane_description());
     #[cfg(unix)]
     println!("euid: {}", unsafe { libc::geteuid() });
     for tool in ["/sbin/ifconfig", "/sbin/route"] {
@@ -282,6 +314,7 @@ fn real_main() -> Result<()> {
         "probe" => cmd_probe(&o),
         "discover" => cmd_discover(&o),
         "login" => cmd_login(&o),
+        "tunnel-test" => cmd_tunnel_test(&o),
         "connect" => cmd_connect(&o),
         "doctor" => cmd_doctor(),
         other => bail!("unknown command '{other}' (see --help)"),

@@ -2,7 +2,7 @@
 
 从零自研的 H3C iNode 兼容 SSL VPN 客户端（macOS 目标）。协议核心用 Rust 编写，只有标准 TLS/XML/Base64 依赖，没有搬运现成 VPN 客户端代码。
 
-当前状态：**协议核心 + 命令行工具 `svpnctl` + 最小 SwiftUI 菜单栏外壳骨架**。Windows 开发机上已通过单元测试与模拟网关集成测试，并对真实网关完成了证书指纹探测与网关能力发现；真实账号登录、真实 `NET_EXTEND` 数据流和 macOS 上的 `utun` 实连需要在 Mac 上用你的账号验收。最初的实现调研与方案对比见 [docs/可行性报告.md](docs/可行性报告.md)。
+当前状态：**协议核心 + 命令行工具 `svpnctl` + 最小 SwiftUI 菜单栏外壳骨架**。Windows 开发机上已通过单元测试与模拟网关集成测试，并用真实账号对真实网关完成了完整连接验证：固定指纹 TLS → 登录 → `NET_EXTEND` → Wintun 虚拟网卡 → 经隧道 ICMP 往返 3/3。真实网关的地址、账号与口令不写入仓库。macOS 上的 Swift 编译、`utun` 实连仍待在 Mac 上验收。最初的实现调研与方案对比见 [docs/可行性报告.md](docs/可行性报告.md)。
 
 ## 目录
 
@@ -15,7 +15,8 @@
 | `src/tunnel.rs` | `NET_EXTEND / HTTP/1.1` 握手、下发参数解析、IPv4 4 字节帧头编解码、粘包/拆包 |
 | `src/platform/mod.rs` | 路由选择与安全校验：拒绝默认路由、拒绝捕获网关自身的网段、应用 `EXCLUDE ROUTES` |
 | `src/platform/macos.rs` | macOS `utun`（`PF_SYSTEM`/`SYSPROTO_CONTROL`）+ `ifconfig`/`route` 后端，仅 macOS 编译 |
-| `src/bin/svpnctl.rs` | CLI：`probe` / `discover` / `login` / `connect` / `doctor` |
+| `src/platform/windows.rs` | Windows 真连测试后端：动态加载官方 amd64 `wintun.dll`（0.14.1），创建临时 Wintun 适配器 + `netsh` 地址/路由，退出时清理；仅 Windows 编译 |
+| `src/bin/svpnctl.rs` | CLI：`probe` / `discover` / `login` / `tunnel-test` / `connect` / `doctor` |
 | `tests/mock_gateway.rs` | 本地模拟 TLS 网关：坏指纹不泄漏 HTTP、分块发现 XML、登录编码、Cookie、NET_EXTEND、双向帧回显 |
 | `macos/SVPNMenuBar/App.swift` | SwiftUI 菜单栏/窗口壳：配置、`probe`/`discover` 调用、在 Terminal 中发起连接（密码在终端隐藏输入） |
 | `macos/Resources/console-connect.sh` | 隐藏输入口令 → 经 stdin 交给 `sudo svpnctl connect`，不把口令放进 argv/环境变量/磁盘 |
@@ -42,7 +43,14 @@ url.checkonline: /_xml/checkonline.cgi
 url.challenge: /_xml/login_challenge.cgi
 ```
 
-这说明真实网关上：TLS 1.3 握手、证书 SHA-256 固定、`SSLVPN-Client/3.0` 触发的 302 发现流程、chunked XML 解析都按预期工作。口令登录与隧道阶段尚未对这台上线网关提交过凭据。
+这说明真实网关上：TLS 1.3 握手、证书 SHA-256 固定、`SSLVPN-Client/3.0` 触发的 302 发现流程、chunked XML 解析都按预期工作。
+
+**Windows 真实连接测试（2026-12-21，脱敏记录）：**
+
+- `svpnctl login`：真实账号一次登录成功，拿到隧道会话 Cookie（未打印）。
+- `svpnctl tunnel-test`：`NET_EXTEND` 成功，网关下发隧道地址、内网网关、`KEEPALIVETIME` 与 12 条 IPv4 路由。
+- `svpnctl connect`（Windows Wintun 测试后端，管理员权限）：Wintun 驱动 0.14 加载成功，临时适配器 Up，静态地址与 `--route` 安装成功；对隧道内网关执行 `ping -n 3` 得到 **3/3 回复（约 20 ms）**。30 秒后自动断开，`packets: wintun->gateway=86 gateway->wintun=3`，退出码 0，测试适配器与路由已自动清理。
+- 测试凭据在本地进程内存中从已保存的 iNode profile 解密后直接经 stdin 交给 `svpnctl`，未写入命令行、环境变量、仓库或日志。测试后修复了两个仅影响 Windows 实测的问题：路由安全校验改为只保护外部 TLS 网关地址（隧道内网关应可路由）；Wintun 读到的 IPv6/ND 包直接跳过。
 
 ## 已实现的协议要点
 
@@ -90,6 +98,22 @@ unset SVPN_PW
 - 当前不修改 DNS，不分流 IPv6，不做默认全隧道。
 - 自签名证书会轮换；指纹失效时 `probe` 重新获取并与管理员核对后更新配置。
 
+### Windows 真实连接测试（使用官方 Wintun 驱动）
+
+Windows 数据面只用于验收协议核心，不是发布目标。需要管理员终端，并把官方 Wintun 0.14.1 的 `bin/amd64/wintun.dll` 放在 `svpnctl.exe` 同目录；`wintun.dll` 不纳入仓库。
+
+```powershell
+# 先看网关下发的参数（不创建网卡、不需要管理员）
+svpnctl tunnel-test https://vpn.example.com:4430 --servercert REPLACE_WITH_GATEWAY_CERT_SHA256 `
+  --username '<账号>' --password-stdin --seconds 3
+
+# 完整数据面测试；--seconds 到时自动断开并清理
+svpnctl connect https://vpn.example.com:4430 --servercert REPLACE_WITH_GATEWAY_CERT_SHA256 `
+  --username '<账号>' --password-stdin --route 10.20.0.0/24 --mtu 1400 --seconds 30
+```
+
+`connect` 会创建唯一名称 `SVPNTest<PID>` 的临时 Wintun 适配器，地址按 `/32` 配置，仅安装 `--route` 指定和（可选）`--gateway-routes` 的 IPv4 网段；退出时删除路由并由 Wintun 关闭适配器。它不修改默认路由和 DNS。
+
 ### 构建 macOS 菜单栏 App（需在 Mac 上）
 
 ```sh
@@ -101,8 +125,8 @@ open dist/SVPN.app
 
 ## 尚未完成 / 下一步
 
-- 在 Mac 上用真实账号验证 `/svpn/vpnuser/login_submit.cgi` 新式登录流程与 `NET_EXTEND` 实连。若本网关拒绝 `/_xml/login.cgi` 旧式入口，下一步实现新式入口（`<private>` 追加 `CURRENT_CHALLENG_TIME=...;LAST_CHALLENGE_TIME=...` 的挑战流程；核心编码算法已在 `makePrivateContent` 反汇编中确认）。
-- 验证码图片识别、SMS/IMC 二次认证、证书/智能卡认证尚未实现；发现 XML 显示本网关当前 `vldimg=false`、仅口令认证。
+- Windows 上用真实账号验证了 `/_xml/login.cgi` 旧式入口、`NET_EXTEND` 与 Wintun 数据面（见上）。若其他网关版本拒绝该入口，下一步实现 `/svpn/vpnuser/login_submit.cgi` 新式入口（`<private>` 追加 `CURRENT_CHALLENG_TIME=...;LAST_CHALLENGE_TIME=...` 的挑战流程；核心编码算法已在 `makePrivateContent` 反汇编中确认）。
+- 验证码图片识别、SMS/IMC 二次认证、证书/智能卡认证尚未实现；实测网关 `vldimg=false`、仅口令认证。
 - macOS 后端与 SwiftUI 源码尚未在真实 Mac 上编译运行（本轮开发机为 Windows；已安装 `aarch64-apple-darwin` 的 Rust 标准库，但 Windows 上缺少 `ring` 所需的 C 交叉编译器，交叉 `cargo check` 停在 `cc: program not found`，故 macOS 侧代码只做了静态审阅）。
 - 原生日特权 helper（SMAppService/launchd + Unix socket）、Keychain 集成、签名公证。
 - IPv6、DNS 拆分、默认全隧道、DTLS/UDP 加速（如网关启用）与睡眠唤醒后重连。
