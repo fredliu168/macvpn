@@ -1,0 +1,31 @@
+[package]
+name = "svpn-mac"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "From-scratch H3C iNode-compatible SSL VPN client for macOS"
+
+[lib]
+name = "svpn_core"
+path = "src/lib.rs"
+
+[[bin]]
+name = "svpnctl"
+path = "src/bin/svpnctl.rs"
+
+[dependencies]
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+ring = "0.17"
+roxmltree = "0.20"
+base64 = "0.22"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+rustls-pemfile = "2"
+
+[profile.release]
+strip = true
+lto = "thin"
+codegen-units = 1

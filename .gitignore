@@ -1,0 +1,5 @@
+/target/
+/dist/
+*.log
+real_*.txt
+.DS_Store
