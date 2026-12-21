@@ -144,7 +144,7 @@ open dist/SVPN.app
 
 图标由 `scripts/make-app-icon.sh` 生成并随构建拷入 `Contents/Resources/AppIcon.icns`（`Info.plist` 的 `CFBundleIconFile=AppIcon`）；如需重画，改 `scripts/make-app-icon.swift` 后重跑脚本。
 
-App 功能：网关/指纹/用户名/路由/MTU 保存在 UserDefaults，密码只在进程内存（SecureField）中；可以探测证书并一键填入指纹、查询网关能力、从「诊断」菜单运行登录测试/隧道内 ICMP 测试/`doctor`；主窗口有「运行日志」，连接时日志实时刷新。主窗口为紧凑布局（默认 640×560、可缩放）。
+App 功能：网关/指纹/用户名/路由/MTU 保存在 UserDefaults，密码只在进程内存（SecureField）中；可以探测证书并一键填入指纹、查询网关能力、从「诊断」菜单运行登录测试/隧道内 ICMP 测试/`doctor`；主窗口有「运行日志」，连接时日志实时刷新。主窗口为窄版单列布局（默认宽 300、高 652；最小宽 280，可缩放）。
 
 App 是菜单栏常驻应用（`Info.plist` 的 `LSUIElement=true`，不显示 Dock 图标）：左键单击状态栏图标直接显示/恢复主窗口；右键菜单提供显示窗口、连接/断开 VPN、退出。点窗口关闭按钮或黄色最小化按钮都只是隐藏到状态栏，主窗口的状态栏图标始终在，再次点击即可显示。
 

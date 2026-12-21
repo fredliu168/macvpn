@@ -25,15 +25,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func buildMainWindow() {
         let host = NSHostingView(rootView: ContentView(model: model))
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 640, height: 560),
+            contentRect: NSRect(x: 0, y: 0, width: 300, height: 620),
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered,
             defer: false
         )
         window.title = "SVPN"
         window.contentView = host
-        window.setContentSize(NSSize(width: 640, height: 560))
-        window.minSize = NSSize(width: 560, height: 480)
+        window.setContentSize(NSSize(width: 300, height: 620))
+        window.minSize = NSSize(width: 280, height: 480)
         window.isReleasedWhenClosed = false
         window.isRestorable = false
         window.delegate = self
@@ -42,7 +42,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             mini.action = #selector(hideToStatusBar(_:))
         }
         window.center()
-        window.setFrameAutosaveName("SVPNMainWindow")
+        window.setFrameAutosaveName("SVPNMainWindowV2")
         mainWindow = window
     }
 
