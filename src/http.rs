@@ -24,7 +24,19 @@ impl HttpResponse {
     }
 
     pub fn body_text(&self) -> String {
-        String::from_utf8_lossy(&self.body).into_owned()
+        decode_text(&self.body)
+    }
+}
+
+/// The gateway's Chinese XML/error replies can be GBK (the original iNode speaks GBK on a
+/// Chinese Windows). Decode UTF-8 strictly first, then fall back to GB18030 (a GBK superset).
+pub fn decode_text(bytes: &[u8]) -> String {
+    match std::str::from_utf8(bytes) {
+        Ok(text) => text.to_owned(),
+        Err(_) => {
+            let (text, _, _) = encoding_rs::GB18030.decode(bytes);
+            text.into_owned()
+        }
     }
 }
 
@@ -439,7 +451,14 @@ fn read_to_eof(stream: &mut TlsStream, pending: &mut Vec<u8>, tmp: &mut [u8]) ->
 
 #[cfg(test)]
 mod tests {
-    use super::same_origin_path;
+    use super::{decode_text, same_origin_path};
+
+    #[test]
+    fn gateway_text_decodes_utf8_or_gbk() {
+        assert_eq!(decode_text("认证成功".as_bytes()), "认证成功");
+        // GBK for "认证失败"
+        assert_eq!(decode_text(&[0xc8, 0xcf, 0xd6, 0xa4, 0xca, 0xa7, 0xb0, 0xdc]), "认证失败");
+    }
 
     #[test]
     fn redirect_same_origin_only() {

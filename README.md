@@ -24,7 +24,7 @@
 
 ## 本机实测记录（Windows 开发机 / macOS）
 
-`cargo test --all-targets`：13 个单元测试 + 2 个模拟网关集成测试全部通过。
+`cargo test --all-targets`：14 个单元测试 + 2 个模拟网关集成测试全部通过。
 
 对真实网关的验证（不涉及账号口令；公网仓库中已隐去真实地址与证书指纹，下面用占位符表示）：
 
@@ -54,7 +54,7 @@ url.challenge: /_xml/login_challenge.cgi
 
 **macOS 实连测试（2026-12-21，脱敏记录）：**
 
-- `cargo test --all-targets`：13 个单元测试 + 2 个模拟网关集成测试通过。
+- `cargo test --all-targets`：14 个单元测试 + 2 个模拟网关集成测试通过。
 - 真实网关：`probe` / `discover` / `login` / `tunnel-test` 均成功；`NET_EXTEND` 下发隧道地址、隧道网关、30s keepalive 与 12 条 IPv4 路由。
 - 新增 `svpnctl icmp-test`（直接走 `NET_EXTEND` 发 IPv4/ICMP，无需 utun 或 root）：隧道网关 3/3 回复（约 7 ms），网关推送的内网网段一个目标 2/2 回复（约 8 ms）。
 - `sudo svpnctl connect --route <隧道网关网段> --seconds 12`：成功创建 `utun`、配置隧道地址并安装路由；经 utun ping 隧道网关收到回复（首包发出时路由尚未装好，随后 2/2 回复约 16–18 ms）。到期自动断开，路由与 utun 已清理，默认路由未变。
@@ -71,7 +71,7 @@ url.challenge: /_xml/login_challenge.cgi
 4. **版本 token**：`[0x01, 0x16] + 20 字节`；明文为 `LANG(2) 0x11 VERSION(10) 0x00 0x00 0x00`，后接 4 字节随机数，经两轮 XOR 混淆。该算法已用 iNode PC 7.3 日志里的真实 token 解码验证（得到 `CH\x11V7.30-0598`）。
 5. **隧道握手**：认证成功必须拿到 `svpnginfo` Cookie。新开一条同指纹 TLS 连接，发送 `NET_EXTEND / HTTP/1.1`，带 `Host`、`Cookie`、`MAC-Address`、`Content-Length: 0`；解析响应头 `IPADDRESS`、`SUBNETMASK`（前缀长度或点分掩码）、`GATEWAY`、`ROUTES`、`EXCLUDE ROUTES`、`WINS`、`KEEPALIVETIME`。
 6. **数据帧**：`01 00 <大端 u16 长度> <IPv4 报文>`，长度等于 IPv4 报文总长（校验 version/IHL/total length）；解码器容忍粘包与拆包，拒绝未知帧类型。/ `ROUTES` 中格式不合法的条目会保留在 `unparsed_routes` 中提示，不参与安装。
-7. **失败处理**：服务器返回 `result=Failed` 时只返回网关的 `replyMessage`，不重试口令、不自动跨登录方式重试，避免误触发账号锁定。
+7. **失败处理**：服务器返回 `result=Failed` 时只返回网关的 `replyMessage`，不重试口令、不自动跨登录方式重试，避免误触发账号锁定。网关的中文回包可能是 GBK：`HttpResponse::body_text` 先严格按 UTF-8 解码，失败后回退到 GB18030（GBK 超集）。
 
 ## 使用
 
